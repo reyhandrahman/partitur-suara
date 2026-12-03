@@ -421,7 +421,7 @@ function renderScore(){
  els={};document.querySelectorAll('#score .ev').forEach(el=>{els[el.dataset.id]=el});
  sylEls={};document.querySelectorAll('#score .syl span').forEach(el=>{sylEls[el.dataset.sid]=el});litS=new Set();
  lit=new Set();curSeg=-1;pos=Math.min(pos,TOTAL);paintLoops();paintSel()}
-const tools=(i,b)=>`<span class="pgl">${b.all?'Blok SATB (semua suara sama)':b.rows?'Blok not per suara':b.sec!=null?'Bagian / kunci':'Lirik saja'}${b.text!=null&&!b.rows?'<button class="btn sm" data-act="toall" title="Jadikan blok not yang dinyanyikan semua suara bersama, lirik ini langsung jadi suku kata per not">♪ Jadikan blok SATB</button>':''}${b.p?' · hal. '+b.p:''}</span>${b.p&&photos[b.p-1]?`<button class="btn sm" data-act="photo">Foto hal. ${b.p}</button>`:''}<button class="btn sm" data-act="up" aria-label="Naik">▲</button><button class="btn sm" data-act="down" aria-label="Turun">▼</button><button class="btn sm danger" data-act="del" aria-label="Hapus blok">✕</button>`;
+const tools=(i,b)=>`<span class="pgl">${b.all?'Blok SATB (semua suara sama)':b.rows?'Blok not per suara':b.sec!=null?'Bagian / kunci':'Lirik saja'}${b.text!=null&&!b.rows?'<button class="btn sm" data-act="toall" title="Jadikan blok not yang dinyanyikan semua suara bersama, lirik ini langsung jadi suku kata per not">♪ Jadikan blok SATB</button>':''}${b.p?' · hal. '+b.p:''}</span>${b.p&&photos[b.p-1]?`<button class="btn sm" data-act="photo">Foto hal. ${b.p}</button>`:''}<button class="btn sm" data-act="up" aria-label="Naik">▲</button><button class="btn sm" data-act="down" aria-label="Turun">▼</button>${b.rows&&cur.blocks[i+1]?.rows?'<button class="btn sm" data-act="merge" title="Gabungkan dengan blok not di bawahnya jadi satu blok (suara-suaranya dinyanyikan bersama)">⤓ Gabung</button>':''}<button class="btn sm danger" data-act="del" aria-label="Hapus blok">✕</button>`;
 
 // ================= editing =================
 function dirty(){if(!cur.dirty){cur.dirty=true;$('save').hidden=false}}
@@ -510,6 +510,7 @@ $('score').addEventListener('click',e=>{
  if(a==='up'&&i>0)[B[i-1],B[i]]=[B[i],B[i-1]];
  if(a==='down'&&i<B.length-1)[B[i+1],B[i]]=[B[i],B[i+1]];
  if(a==='del'){if(act.dataset.sure!=='1'){act.dataset.sure='1';act.textContent='Yakin?';return}B.splice(i,1)}
+ if(a==='merge'&&B[i]?.rows&&B[i+1]?.rows){const n=B[i+1];B[i]={p:B[i].p??n.p,rows:[...B[i].rows,...n.rows]};B.splice(i+1,1)}
  if(a==='addrow')B[i].rows.push(['S','','1 - - -']);
  if(a==='addnote'){B[i].rows.forEach(r=>{const evs=parseRow(r[2]),last=[...evs].reverse().find(x=>!x.rest);evs.push(last?{...last,dur:1}:{rest:false,deg:1,acc:0,oct:0,dur:1});r[2]=serRow(evs)})}
  if(a==='delrow'){B[i].rows.splice(+act.closest('[data-j]').dataset.j,1);if(!B[i].rows.length)B.splice(i,1)}
