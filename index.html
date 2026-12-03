@@ -243,6 +243,7 @@ footer{color:var(--mute);font-size:14px;padding-block:30px 60px}
     <button class="chip" data-op="ins">+ Sisip</button><button class="chip" data-op="split">Belah</button>
     <button class="chip" data-op="del" style="color:var(--bad)">Hapus</button>
   </div>
+  <div class="r"><span class="help" style="margin-right:4px">Pindah ke blok:</span><button class="chip" data-mv="-1" id="imvp" title="Pindahkan not ini dan semua not sebelumnya (di baris ini) ke akhir blok sebelumnya, misalnya not ketuk gantung">◀ Sebelum</button><button class="chip" data-mv="1" id="imvn" title="Pindahkan not ini dan semua not sesudahnya (di baris ini) ke awal blok berikutnya">Berikut ▶</button></div>
 </div></div>
 
 <div class="overlay" id="ov" hidden><button class="btn x" id="ovx">Tutup ✕</button><div class="img"><img id="ovimg" alt="Foto halaman partitur"></div></div>
@@ -432,7 +433,7 @@ function paintSel(){document.querySelectorAll('.ev.sel').forEach(e=>e.classList.
  $('iwhat').textContent=`${lab} · ${e.rest?'diam':'not '+tok(e)} · ${durLabel(e.dur)} ketuk`;
  $('idur').innerHTML='<span class="help" style="margin-right:4px">Panjang:</span>'+DURS.map(d=>`<button class="chip" data-dur="${d}" aria-pressed="${Math.abs(e.dur-d)<1e-6}">${durLabel(d)}</button>`).join('');
  $('ish').setAttribute('aria-pressed',String(!e.rest&&e.acc>0));$('ifl').setAttribute('aria-pressed',String(!e.rest&&e.acc<0));$('irest').setAttribute('aria-pressed',String(!!e.rest));
- $('iprev').disabled=sel.k===0;$('inext').disabled=sel.k>=evs.length-1;
+ $('iprev').disabled=sel.k===0;$('imvp').disabled=nbBlock(sel.i,-1)<0;$('imvn').disabled=nbBlock(sel.i,1)<0;$('inext').disabled=sel.k>=evs.length-1;
  $('isylrow').hidden=!!e.rest;if(!e.rest){const sy=rowSyl(cur.blocks[sel.i],sel.j,noteCount(evs)),s=sy?sy.arr[noteIdx(evs,sel.k)]:'';if(document.activeElement!==$('isyl'))$('isyl').value=s&&s!=='_'?s:''}}
 // syllable edits keep their place when notes are inserted/removed (only once the row has its own syllables)
 function sylAt(fn){const b=cur.blocks[sel.i],r=b.rows[sel.j];if(!r[3])return;const n=noteCount(parseRow(r[2]));const arr=alignSyl(r[3].split(/\s+/),n);fn(arr);r[3]=arr.join(' ')}
@@ -455,7 +456,35 @@ function op(o,arg){const evs=selEvs();let e=evs[sel.k];if(!e)return;const wasNot
  else if(o==='del'){evs.splice(sel.k,1);if(!evs.length)evs.push({rest:true,dur:1});sel.k=Math.min(sel.k,evs.length-1);e=evs[sel.k]}
  sylAt(arr=>{if(o==='del'){if(wasNote)arr.splice(q,1)}else if(o==='ins'||o==='split'){if(wasNote)arr.splice(q+1,0,'_')}else if(!wasNote&&!e.rest)arr.splice(q,0,'_');else if(wasNote&&e.rest)arr.splice(q,1)});
  writeEvs(evs);if(['up','dn','o+','o-','sh','fl','rest','ins'].includes(o))audition(e)}
-$('insp').addEventListener('click',e=>{const d=e.target.closest('[data-dur]'),o=e.target.closest('[data-op]');if(d)op('dur',+d.dataset.dur);if(o)op(o.dataset.op)});
+$('insp').addEventListener('click',e=>{const d=e.target.closest('[data-dur]'),o=e.target.closest('[data-op]'),m=e.target.closest('[data-mv]');if(d)op('dur',+d.dataset.dur);if(o)op(o.dataset.op);if(m)moveNotes(+m.dataset.mv)});
+// move notes across blocks: -1 = this note and all before it -> end of previous block (pickup / ketuk gantung),
+// 1 = this note and all after it -> start of next block. Syllables travel with their notes.
+const nbBlock=(i,dir)=>{for(let x=i+dir;x>=0&&x<cur.blocks.length;x+=dir)if(cur.blocks[x].rows)return x;return -1};
+const blockLen=b=>Math.max(BARB,Math.ceil((Math.max(0,...b.rows.map(r=>evLen(parseRow(r[2]))))-1e-6)/BARB)*BARB);
+const sylArr=(b,j,evs)=>(rowSyl(b,j,noteCount(evs))||{arr:alignSyl([],noteCount(evs))}).arr.slice();
+function moveNotes(dir){const ti=nbBlock(sel.i,dir);if(ti<0)return;
+ const src=cur.blocks[sel.i],sr=src.rows[sel.j],tb=cur.blocks[ti],evs=parseRow(sr[2]);
+ const sv=voicesOf(sr[0]);let tj=tb.rows.findIndex(r=>r[0]===sr[0]);if(tj<0)tj=tb.rows.findIndex(r=>voicesOf(r[0]).some(v=>sv.includes(v)));if(tj<0)tj=sel.j<tb.rows.length?sel.j:-1;
+ if(tj<0){tb.rows.push([sr[0],'','']);tj=tb.rows.length-1}
+ const tr=tb.rows[tj],tevs=parseRow(tr[2]),tlen=blockLen(tb),ss=sylArr(src,sel.j,evs),ts=sylArr(tb,tj,tevs);
+ const cut=dir<0?sel.k+1:sel.k,nq=noteIdx(evs,cut);
+ const mv=dir<0?evs.slice(0,cut):evs.slice(cut),keep=dir<0?evs.slice(cut):evs.slice(0,cut);
+ const mvS=dir<0?ss.slice(0,nq):ss.slice(nq),keepS=dir<0?ss.slice(nq):ss.slice(0,nq);
+ let out,outS,nk;
+ // rests at the outer edge of the moved part only mark position; drop them
+ const mn=mv.slice();if(dir<0)while(mn.length&&mn[0].rest)mn.shift();else while(mn.length&&mn[mn.length-1].rest)mn.pop();
+ if(!mn.length)return;const md=evLen(mn);
+ if(dir<0){// land so the moved notes end on the block's last barline; eat trailing rest/hold of the previous row if it is full
+  const tail=r48(tlen-md),L=evLen(tevs),t2=tevs.map(e=>({...e}));
+  if(L<=tail){if(tail-L>0)t2.push({rest:true,dur:r48(tail-L)})}
+  else{const last=t2[t2.length-1],ov=r48(L-tail);if(last&&last.dur-ov>=1/12-1e-9)last.dur=r48(last.dur-ov)}
+  out=[...t2,...mn];outS=[...ts,...mvS];nk=out.length-1}
+ else{// fill a leading rest of the next row if there is room, else push its notes later
+  const t2=tevs.map(e=>({...e}));if(t2[0]?.rest&&!t2[0].bad&&t2[0].dur>=md-1e-9){t2[0].dur=r48(t2[0].dur-md);if(t2[0].dur<1e-9)t2.shift()}
+  out=[...mn,...t2];outS=[...mvS,...ts];nk=0}
+ sr[2]=keep.length?serRow(keep):'';sr[3]=keepS.join(' ');tr[2]=serRow(out);tr[3]=outS.join(' ');
+ sel={i:ti,j:tj,k:Math.max(0,Math.min(nk,parseRow(tr[2]).length-1))};
+ dirty();keepScroll(renderScore);els[`${sel.i}-${sel.j}-${sel.k}`]?.scrollIntoView({block:'nearest',inline:'nearest'})}
 $('iprev').onclick=()=>{sel.k--;paintSel();audition(selEvs()[sel.k])};
 $('inext').onclick=()=>{sel.k++;paintSel();audition(selEvs()[sel.k])};
 $('iclose').onclick=()=>{sel=null;paintSel()};
