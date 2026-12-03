@@ -38,6 +38,9 @@ h2{font-size:22px;margin:26px 0 8px;letter-spacing:-.01em}
 .pg-item{background:var(--bar);border:1px solid var(--line);border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:6px}
 .pg-item img{width:100%;height:150px;object-fit:cover;border-radius:6px;background:var(--line)}
 .pg-item .ctl{display:flex;gap:4px;align-items:center}.pg-item .ctl b{margin-right:auto;font-size:14px}
+.setsum{cursor:pointer;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;list-style-position:inside}
+#settings[open] .setsum{margin-bottom:6px}
+.ok{color:var(--B)}
 .log{font-size:14px;white-space:pre-line;color:var(--mute);margin-top:8px}
 .log .err{color:var(--bad)}
 .bar{position:sticky;top:0;z-index:10;background:var(--bar);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top,0px)}
@@ -123,7 +126,8 @@ footer{color:var(--mute);font-size:14px;padding-block:30px 60px}
 <section id="v-scan" class="wrap" hidden>
   <h1>Scan partitur</h1>
   <p class="sub">Foto tiap halaman dari atas, lurus, terang. Gemini membaca not angkanya, lalu kamu cek dan betulkan sebelum disimpan.</p>
-  <div class="card">
+  <details class="card" id="settings">
+    <summary class="setsum"><b>⚙ Pengaturan Gemini</b> <span id="keystate" class="help"></span></summary>
     <div class="row2">
       <label class="field">Gemini API key
         <input id="apikey" type="password" autocomplete="off" placeholder="Tempel API key dari Google AI Studio">
@@ -137,7 +141,8 @@ footer{color:var(--mute);font-size:14px;padding-block:30px 60px}
       </label>
       <button class="btn" id="models" type="button" style="margin-bottom:12px">Cek model</button>
     </div>
-  </div>
+    <div class="addbar" style="margin:4px 0 0"><button class="btn danger sm" id="keydel" type="button">Hapus key dari perangkat ini</button></div>
+  </details>
   <div class="card">
     <label class="field">Judul lagu<input id="stitle" placeholder="misal: Pertiwi"></label>
     <div class="addbar" style="margin:6px 0 0">
@@ -400,7 +405,13 @@ requestAnimationFrame(frame);
 // ================= scan with Gemini =================
 let pages=[],ctl=null;// {file,url,name}
 $('apikey').value=store.get('ps.key','');
-$('apikey').onchange=e=>store.set('ps.key',e.target.value.trim());
+function keyState(){const k=$('apikey').value.trim(),st=$('keystate');
+ if(k){st.innerHTML=store.get('ps.key','')===k?`<span class="ok">✓ API key tersimpan di perangkat ini</span> (…${esc(k.slice(-4))}). Tap untuk ganti.`:'Key belum tersimpan (penyimpanan browser diblokir?).'}
+ else st.textContent='Belum ada API key. Tap untuk isi (cukup sekali per HP/laptop).'}
+$('apikey').oninput=e=>{store.set('ps.key',e.target.value.trim());keyState()};
+$('keydel').onclick=e=>{const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Yakin hapus key?';setTimeout(()=>{b.dataset.sure='';b.textContent='Hapus key dari perangkat ini'},4000);return}
+ try{localStorage.removeItem('ps.key')}catch(err){}$('apikey').value='';b.dataset.sure='';b.textContent='Hapus key dari perangkat ini';keyState();$('settings').open=true};
+$('settings').open=!$('apikey').value;keyState();
 $('keyshow').onclick=()=>{const i=$('apikey');i.type=i.type==='password'?'text':'password';$('keyshow').textContent=i.type==='password'?'Lihat':'Sembunyikan'};
 const savedModel=store.get('ps.model','');if(savedModel&&savedModel!=='gemini-2.5-flash')$('model').insertAdjacentHTML('afterbegin',`<option>${esc(savedModel)}</option>`),$('model').value=savedModel;
 $('model').onchange=e=>store.set('ps.model',e.target.value);
