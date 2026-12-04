@@ -77,6 +77,7 @@ h2{font-size:22px;margin:26px 0 8px;letter-spacing:-.01em}
 /* time grid */
 .gscroll{overflow-x:auto;padding-bottom:6px;margin-inline:-4px;padding-inline:4px}
 .grid{display:grid;grid-template-columns:44px max-content;row-gap:3px;align-items:center}
+.lc.rl{border:0;padding:0;font:inherit;font-weight:800;font-size:15px;color:inherit;cursor:pointer;text-align:left}.lc.rl.off{opacity:.35;text-decoration:line-through}.trk.off,.syl.off{opacity:.3}
 .lc{position:sticky;left:0;z-index:3;background:var(--paper);font-weight:800;font-size:15px;align-self:stretch;display:flex;align-items:center;white-space:nowrap}
 .bnums{position:relative;height:16px;font-size:11px;color:var(--mute);width:calc(var(--len)*var(--u))}
 .bnums span{position:absolute;top:0;padding-left:4px}
@@ -370,6 +371,7 @@ async function unpack(s){const st=new Blob([ub64u(s)]).stream().pipeThrough(new 
 // ================= rendering =================
 function noteFace(e){if(e.bad)return esc(e.raw);if(e.rest)return'0';const c=[e.oct>0?'u'+Math.min(2,e.oct):'',e.oct<0?'d'+Math.min(2,-e.oct):'',e.acc>0?'sh':e.acc<0?'fl':''].join(' ');return`<span class="n ${c}">${e.deg}</span>`}
 // returns {html,len} for a rows block; pushes playback events when evOut given
+const rowOff=new Set(); // rows muted from their label, keyed "block-row"; reset when blocks are rearranged
 function blockGrid(b,bi,key,start,evOut){
  const parsed=b.rows.map(r=>parseRow(r[2]));
  const len=Math.max(BARB,Math.ceil((Math.max(0,...parsed.map(evLen))-1e-6)/BARB)*BARB);
@@ -379,16 +381,17 @@ function blockGrid(b,bi,key,start,evOut){
  b.rows.forEach(([lab],j)=>{const vs=voicesOf(lab),vc=`var(--${vs[0]||'S'})`;let t=0,cells='';
   parsed[j].forEach((e,k)=>{const id=`${bi}-${j}-${k}`,cls=['ev',e.rest?'rest':'',e.bad?'bad':'',e.dur<.5?'tiny':''].join(' ');
    cells+=`<button class="${cls}" style="--s:${t};--d:${e.dur}" data-id="${id}" data-t="${start+t}" aria-label="${e.rest?'diam':'not '+tok(e)} ${durLabel(e.dur)} ketuk">${noteFace(e)}${e.dur>=.5&&!e.bad?`<span class="du">${durLabel(e.dur)}</span>`:''}</button>`;
-   if(evOut&&!e.rest)for(const v of vs)evOut.push({v,b:start+t,d:e.dur,m:midiOf(e,key,v),id});
+   if(evOut&&!e.rest)for(const v of vs)evOut.push({v,b:start+t,d:e.dur,m:midiOf(e,key,v),id,r:bi+'-'+j});
    t=r48(t+e.dur)});
   const lc=lab==='ALL'?'ALL':vs.length?vs.map(v=>`<span style="color:var(--${v})">${v}</span>`).join(''):`<span class="warn">${esc(lab)}?</span>`;
-  g+=`<div class="lc">${lc}</div><div class="trk" style="--len:${len};--barb:${BARB};--vc:${vc}">${cells}</div>`;
+  const off=rowOff.has(bi+'-'+j)?' off':'';
+  g+=`<button class="lc rl${off}" data-row="${bi}-${j}" aria-pressed="${!off}" title="${off?'Nyalakan':'Matikan'} suara baris ini">${lc}</button><div class="trk${off}" style="--len:${len};--barb:${BARB};--vc:${vc}">${cells}</div>`;
   // syllables under the notes
   const evs=parsed[j],sy=rowSyl(b,j,noteCount(evs));
   if(sy){let tt=0,q=0,owner=null,spans='';const starts=[];
    evs.forEach((e,k)=>{if(!e.rest){const s=sy.arr[q++],id=`${bi}-${j}-${k}`;if(s&&s!=='_'){owner=id;starts.push({t:tt,s,id})}if(owner)sylOwner[id]=owner}tt=r48(tt+e.dur)});
    starts.forEach((x,n)=>{const w=(n+1<starts.length?starts[n+1].t:tt)-x.t;spans+=`<span style="left:calc(${x.t}*var(--u) + 3px);max-width:calc(${w}*var(--u) - 2px)" data-sid="${x.id}" title="${esc(x.s)}">${esc(x.s)}</span>`});
-   g+=`<div class="lc"></div><div class="syl${sy.auto?' auto':''}" style="--len:${len};--vc:${vc}">${spans}</div>`}});
+   g+=`<div class="lc"></div><div class="syl${sy.auto?' auto':''}${off}" style="--len:${len};--vc:${vc}">${spans}</div>`}});
  const lyr=b.rows.filter(r=>r[1]).map(r=>`<div><b>${esc(r[0])}</b>${esc(r[1])}</div>`).join('');
  const bad=parsed.flat().filter(e=>e.bad).length;
  return{len,bad,lyr,grid:`<div class="gscroll"><div class="grid">${g}</div></div>`}}
@@ -497,6 +500,7 @@ $('score').addEventListener('input',e=>{const f=e.target.dataset.f;if(f==null)re
  else if(f==='key'){clearTimeout(window.__rt);window.__rt=setTimeout(()=>keepScroll(()=>{const a=document.activeElement;renderScore();document.querySelector(`[data-i="${i}"] [data-f="key"]`)?.focus()}),600)}});
 $('score').addEventListener('click',e=>{
  const spn=e.target.closest('.syl span'),ev=spn?els[spn.dataset.sid]:e.target.closest('.ev'),pv=e.target.closest('[data-prev]'),pl=e.target.closest('[data-play]'),lp=e.target.closest('[data-loop]'),act=e.target.closest('[data-act]');
+ const rl=e.target.closest('[data-row]');if(rl){const k=rl.dataset.row;rowOff.has(k)?rowOff.delete(k):rowOff.add(k);keepScroll(renderScore);return}
  if(ev){if(!editing){const t=+ev.dataset.t;loop=null;paintLoops();if(playing)seek(t);else play(t);return}
   const [i,j,k]=ev.dataset.id.split('-').map(Number);if(sel&&sel.i===i&&sel.j===j&&sel.k===k)op('cycle');else{sel={i,j,k};paintSel();audition(selEvs()[k])}return}
  if(pv){const si=+pv.dataset.prev,s=segs[si];if(playing&&prevSeg===si){stopPlay();return}if(playing)stopPlay();loop=null;prevSeg=si;stopAt=s.start+s.len;play(s.start);paintPrev();return}
@@ -515,6 +519,7 @@ $('score').addEventListener('click',e=>{
  if(a==='addrow')B[i].rows.push(['S','','1 - - -']);
  if(a==='addnote'){B[i].rows.forEach(r=>{const evs=parseRow(r[2]),last=[...evs].reverse().find(x=>!x.rest);evs.push(last?{...last,dur:1}:{rest:false,deg:1,acc:0,oct:0,dur:1});r[2]=serRow(evs)})}
  if(a==='delrow'){B[i].rows.splice(+act.closest('[data-j]').dataset.j,1);if(!B[i].rows.length)B.splice(i,1)}
+ if(['up','down','del','merge','delrow','insrows','txtrow'].includes(a))rowOff.clear();
  sel=null;dirty();keepScroll(renderScore)});
 // A lyric-only block whose words already appear in the note blocks of the same page is redundant.
 function dropDupLyrics(B){const sq=t=>String(t||'').toLowerCase().normalize('NFD').replace(/[^a-z]/g,'').replace(/(.)\1+/g,'$1');
@@ -579,7 +584,7 @@ const lower=b=>{let i=0;while(i<events.length&&events[i].b<b-1e-6)i++;return i};
 function seek(b){hush();pos=b;if(playing){aBeat=b;aTime=ctx.currentTime+.06;sched=b;ptr=lower(b)}}
 function tick(){const nb=now();if(stopAt!=null&&nb>=stopAt){stopPlay();return}if(loop&&nb>=loop[1]){seek(loop[0]);return}if(nb>=TOTAL){stopPlay();pos=0;return}
  const until=nb+.3*bpm/60,sp=60/bpm;
- while(ptr<events.length&&events[ptr].b<until){const e=events[ptr++];if(e.b>=sched-1e-6)sing(e.v,e.m,aTime+(e.b-aBeat)*sp,e.d*sp)}
+ while(ptr<events.length&&events[ptr].b<until){const e=events[ptr++];if(e.b>=sched-1e-6&&!rowOff.has(e.r))sing(e.v,e.m,aTime+(e.b-aBeat)*sp,e.d*sp)}
  if($('met').getAttribute('aria-pressed')==='true')for(let k=Math.ceil(sched-1e-6);k<until;k++)click(aTime+(k-aBeat)*sp,k%BARB===0);
  sched=until;active=active.filter(a=>a.end>ctx.currentTime)}
 function play(from){if(!events.length||(editing&&stopAt==null))return;initAudio();ctx.resume();if(from!=null)pos=from;playing=true;aBeat=pos;aTime=ctx.currentTime+.08;sched=pos;ptr=lower(pos);clearInterval(timer);timer=setInterval(tick,25);$('play').textContent='❚❚';$('play').setAttribute('aria-label','Jeda')}
@@ -704,7 +709,7 @@ $('go').onclick=async()=>{if(!key()){log('Isi Gemini API key dulu.',1);$('settin
 $('stop').onclick=()=>ctl?.abort();
 
 // ================= routing =================
-async function route(){stopPlay();const h=location.hash;$('sharebox').innerHTML='';sel=null;paintSel();
+async function route(){stopPlay();rowOff.clear();const h=location.hash;$('sharebox').innerHTML='';sel=null;paintSel();
  const show=id=>['v-lib','v-scan','v-song'].forEach(v=>$(v).hidden=v!==id);
  viewOnly=h.startsWith('#v=');document.querySelectorAll('#top .btn').forEach(b=>b.hidden=viewOnly);$('brand').classList.toggle('static',viewOnly);
  if(h.startsWith('#s=')||viewOnly){try{const o=await unpack(h.slice(3));cur={id:null,title:String(o.t||'Lagu'),meter:normMeter(o.m),blocks:normBlocks(o.b),dirty:!viewOnly,msg:viewOnly?'':'Lagu dari link. Tekan Simpan kalau mau menyimpannya di HP/laptop ini.'};photos=[];editing=false}catch(e){viewOnly=false;document.querySelectorAll('#top .btn').forEach(b=>b.hidden=false);show('v-lib');renderLib();alertBox('Link lagu rusak atau terpotong.');return}show('v-song');pos=0;loop=null;renderSong();return}
