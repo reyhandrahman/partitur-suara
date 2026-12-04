@@ -654,7 +654,7 @@ function click(t,acc){const o=ctx.createOscillator(),g=ctx.createGain();o.freque
 function hush(){if(!ctx)return;const n=ctx.currentTime;active.forEach(a=>{try{a.g.gain.cancelScheduledValues(n);a.g.gain.setTargetAtTime(0,n,.02);a.oscs.forEach(o=>o.stop(n+.12))}catch(e){}});active=[]}
 
 // ================= transport =================
-let prevSeg=-1,prevMode='blk',stopAt=null,playing=false,bpm=72,aBeat=0,aTime=0,sched=0,ptr=0,loop=null,timer=null,pos=0,curSeg=-1,lit=new Set();
+let folSeg=-1,prevSeg=-1,prevMode='blk',stopAt=null,playing=false,bpm=72,aBeat=0,aTime=0,sched=0,ptr=0,loop=null,timer=null,pos=0,curSeg=-1,lit=new Set();
 const now=()=>playing?aBeat+(ctx.currentTime-aTime)*bpm/60:pos;
 const lower=b=>{let i=0;while(i<events.length&&events[i].b<b-1e-6)i++;return i};
 function seek(b){hush();pos=b;if(playing){aBeat=b;aTime=ctx.currentTime+.06;sched=b;ptr=lower(b)}}
@@ -663,7 +663,7 @@ function tick(){const nb=now();if(stopAt!=null&&nb>=stopAt){stopPlay();return}if
  while(ptr<events.length&&events[ptr].b<until){const e=events[ptr++];if(e.b>=sched-1e-6&&!rowOff.has(e.r))sing(e.v,e.m,aTime+(e.b-aBeat)*sp,e.d*sp)}
  if($('met').getAttribute('aria-pressed')==='true')for(let k=Math.ceil(sched-1e-6);k<until;k++)click(aTime+(k-aBeat)*sp,(s=>s?(k-s.start)%s.barb===0:k%BARB===0)(segs.find(s=>k>=s.start-1e-6&&k<s.start+s.len-1e-6)));
  sched=until;active=active.filter(a=>a.end>ctx.currentTime)}
-function play(from){if(!events.length||(editing&&stopAt==null))return;initAudio();ctx.resume();if(from!=null)pos=from;playing=true;aBeat=pos;aTime=ctx.currentTime+.08;sched=pos;ptr=lower(pos);clearInterval(timer);timer=setInterval(tick,25);$('play').textContent='❚❚';$('play').setAttribute('aria-label','Jeda')}
+function play(from){if(!events.length||(editing&&stopAt==null))return;initAudio();ctx.resume();if(from!=null)pos=from;playing=true;folSeg=-1;aBeat=pos;aTime=ctx.currentTime+.08;sched=pos;ptr=lower(pos);clearInterval(timer);timer=setInterval(tick,25);$('play').textContent='❚❚';$('play').setAttribute('aria-label','Jeda')}
 function paintPrev(){document.querySelectorAll('[data-prev]').forEach(b=>{const md=b.dataset.mode||'blk',on=playing&&prevSeg===+b.dataset.prev&&prevMode===md;b.setAttribute('aria-pressed',String(on));b.textContent=on?'■ Stop':md==='all'?'▶▶ Putar terus':'▶ Putar blok'})}
 function stopPlay(){if(!playing)return;pos=now();playing=false;clearInterval(timer);hush();if(stopAt!=null){stopAt=null;prevSeg=-1;pos=0;paintPrev();if(editing){document.querySelectorAll('#score .on').forEach(e=>e.classList.remove('on'));document.querySelectorAll('#score .cur').forEach(e=>e.classList.remove('cur'));lit=new Set();litS=new Set();curSeg=-1}}$('play').textContent='▶';$('play').setAttribute('aria-label','Putar')}
 $('play').onclick=()=>{if(editing){editing=false;sel=null;cur.blocks=normBlocks(cur.blocks);renderSong()}playing?stopPlay():play()};
@@ -682,8 +682,16 @@ function frame(){if(cur&&!$('v-song').hidden&&(!editing||playing)){const nb=now(
  lit.forEach(id=>{if(!on.has(id))els[id]?.classList.remove('on')});on.forEach(id=>{if(!lit.has(id))els[id]?.classList.add('on')});lit=on;
  const onS=new Set([...on].map(id=>sylOwner[id]).filter(Boolean));litS.forEach(id=>{if(!onS.has(id))sylEls[id]?.classList.remove('on')});onS.forEach(id=>{if(!litS.has(id))sylEls[id]?.classList.add('on')});litS=onS;
  const si=segs.findIndex(s=>nb>=s.start&&nb<s.start+s.len);
- if(si!==curSeg){$('seg'+curSeg)?.classList.remove('cur');const el=$('seg'+si);if(el){el.classList.add('cur');if(playing&&$('fol').getAttribute('aria-pressed')==='true')el.scrollIntoView({block:'center',behavior:'smooth'})}curSeg=si}
- if(playing&&$('fol').getAttribute('aria-pressed')==='true'&&si>=0){const first=[...on][0];const el=first&&els[first];const sc=el?.closest('.gscroll');if(sc){const l=el.offsetLeft;if(l<sc.scrollLeft+40||l>sc.scrollLeft+sc.clientWidth-80)sc.scrollTo({left:Math.max(0,l-80),behavior:'smooth'})}}
+ if(si!==curSeg){$('seg'+curSeg)?.classList.remove('cur');const el=$('seg'+si);if(el)el.classList.add('cur');curSeg=si}
+ // Follow ("Ikuti"): the next block scrolls into view a moment before it starts, and inside a block the
+ // horizontal scroll tracks the playhead every frame (kept ~35% from the left), so it never falls behind on phones.
+ if(playing&&$('fol').getAttribute('aria-pressed')==='true'){
+  const ahead=nb+.6*bpm/60,sj=segs.findIndex(s=>ahead>=s.start&&ahead<s.start+s.len);
+  if(sj>=0&&sj!==folSeg){folSeg=sj;$('seg'+sj)?.scrollIntoView({block:'center',behavior:'smooth'})}
+  const sc=si>=0&&$('seg'+si)?.querySelector('.gscroll'),trk=sc&&sc.querySelector('.trk');
+  if(trk&&sc.scrollWidth>sc.clientWidth+1){const x=trk.getBoundingClientRect().left-sc.getBoundingClientRect().left+sc.scrollLeft+(nb-segs[si].start)*U;
+   const t=Math.max(0,Math.min(sc.scrollWidth-sc.clientWidth,x-sc.clientWidth*.35));if(Math.abs(sc.scrollLeft-t)>1)sc.scrollLeft=t}}
+ else folSeg=-1;
  $('status').textContent=segs.length?(si>=0?`Birama ${(s=>s.bar0+Math.floor((nb-s.start)/s.barb))(segs[si])}, ketuk ${(s=>Math.floor((nb-s.start)%s.barb)+1)(segs[si])} · blok ${si+1}/${segs.length}${loop?' (diulang)':''}`:'Siap. Tekan ▶, "Putar dari sini", atau tap not mana saja.'):'Belum ada not.'}
  requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
