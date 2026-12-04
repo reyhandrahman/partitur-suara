@@ -143,6 +143,7 @@ footer{color:var(--mute);font-size:14px;padding-block:30px 60px}
   <h1>Lagu kamu</h1>
   <p class="sub">Partitur not angka yang sudah di-scan, siap diputar per suara. Lagu tersimpan di browser ini. Bagikan ke teman lewat tombol "Bagikan link" di halaman lagu.</p>
   <div class="songs" id="songs"></div>
+  <div class="card" id="synccard"></div>
   <h2>Tambah lagu</h2>
   <div class="addbar" style="margin-top:0">
     <a class="btn pri" href="#scan">Scan foto partitur</a>
@@ -350,7 +351,8 @@ const midiOf=(e,key,v)=>base(key)+SC[e.deg-1]+e.acc+12*e.oct+(v==='T'||v==='B'?-
 // ================= state =================
 let lib=store.get('ps.songs',{});
 if(!store.get('ps.seeded',false)){lib.pertiwi={...PERTIWI,updated:Date.now()};store.set('ps.songs',lib);store.set('ps.seeded',true)}
-const saveLib=()=>store.set('ps.songs',lib);
+let deleted=store.get('ps.deleted',{});
+const saveLib=()=>{store.set('ps.deleted',deleted);const ok=store.set('ps.songs',lib);syncSoon();return ok};
 let cur=null,editing=false,photos=[],sel=null,viewOnly=false;
 let events=[],segs=[],TOTAL=0,els={},BARB=4,sylOwner={},sylEls={},litS=new Set();
 let U=store.get('ps.zoom',56);document.documentElement.style.setProperty('--u',U+'px');
@@ -360,6 +362,7 @@ function renderLib(){
  const list=Object.values(lib).sort((a,b)=>(b.updated||0)-(a.updated||0));
  $('songs').innerHTML=list.length?list.map(s=>{const nb=s.blocks.filter(b=>b.rows).length,secs=s.blocks.filter(b=>b.sec).map(b=>b.sec).slice(0,4).join(', ');
   return`<a class="card song" href="#lagu/${encodeURIComponent(s.id)}"><b>${esc(s.title||'Tanpa judul')}</b><small>${normMeter(s.meter)}/4 · ${nb} blok not${secs?' · '+esc(secs):''}</small></a>`}).join(''):'<p class="help">Belum ada lagu. Mulai dengan scan foto partitur.</p>'}
+function renderLibAll(){renderLib();renderSync()}
 function alertBox(msg){$('songs').insertAdjacentHTML('beforebegin',`<div class="notice">${esc(msg)}</div>`)}
 $('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const o=JSON.parse(await f.text());openDraft({title:String(o.title||f.name.replace(/\.json$/,'')),meter:normMeter(o.meter),blocks:normBlocks(o.blocks)},'Lagu dari file. Cek lalu tekan Simpan.')}catch(err){alertBox('File tidak bisa dibaca sebagai lagu.')}e.target.value=''};
 
@@ -396,6 +399,46 @@ async function shareId(data){let m={};try{m=JSON.parse(localStorage.getItem('ps.
  if(m[data])return m[data];const id=await sbRpc('share_song',{p_data:data});if(!isShortId(String(id)))throw new Error('jawaban server aneh');
  m[data]=id;const ks=Object.keys(m);ks.slice(0,Math.max(0,ks.length-30)).forEach(k=>delete m[k]);try{localStorage.setItem('ps.shared',JSON.stringify(m))}catch(e){}return id}
 async function loadShared(s){if(!isShortId(s))return unpack(s);const data=await sbRpc('get_song',{p_id:s});if(!data)throw new Error('Lagu tidak ditemukan.');return unpack(data)}
+
+// ================= library sync (library code) =================
+// The whole library (songs + deletion marks) is stored in Supabase under the sha256 of a secret code (see supabase-setup.sql).
+// Sync = download, merge per song (newest wins, deletions included), upload if anything changed.
+const CODE_ABC='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const normCode=c=>String(c||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+const fmtCode=c=>c.match(/.{1,4}/g).join('-');
+function newCode(){const a=crypto.getRandomValues(new Uint8Array(16));return[...a].map(x=>CODE_ABC[x%32]).join('')}
+let libCode=store.get('ps.libcode',''),lastSync=0,syncing=null,syncTimer=null,syncMsg='';
+async function zipJSON(o){const st=new Blob([JSON.stringify(o)]).stream().pipeThrough(new CompressionStream('deflate-raw'));return b64u(await new Response(st).arrayBuffer())}
+async function unzipJSON(s){const st=new Blob([ub64u(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return JSON.parse(await new Response(st).text())}
+function mergeLib(a,b){const s={},d={},old=Date.now()-180*864e5;
+ for(const src of[a,b]){for(const[id,t]of Object.entries(src.d||{}))if(t>(d[id]||0))d[id]=t;for(const[id,x]of Object.entries(src.s||{}))if(x&&(!s[id]||(x.updated||0)>(s[id].updated||0)))s[id]=x}
+ for(const id of Object.keys(s))if((d[id]||0)>=(s[id].updated||0))delete s[id];else delete d[id];
+ for(const id of Object.keys(d))if(d[id]<old)delete d[id];
+ return{s,d}}
+const libSig=o=>JSON.stringify(Object.keys(o.s).sort().map(k=>[k,o.s[k].updated||0]))+JSON.stringify(Object.keys(o.d).sort().map(k=>[k,o.d[k]]));
+function syncSoon(){if(!libCode)return;clearTimeout(syncTimer);syncTimer=setTimeout(syncLib,1500)}
+function syncLib(){if(!libCode)return Promise.resolve();if(syncing)return syncing.then(()=>syncLib());
+ syncing=(async()=>{const code=libCode;syncMsg='Menyinkron…';renderSync();
+  try{const raw=await sbRpc('lib_get',{p_code:code});const remote=raw?await unzipJSON(raw):{s:{},d:{}};
+   if(code!==libCode)return;
+   const m=mergeLib({s:lib,d:deleted},remote);
+   if(libSig(m)!==libSig({s:lib,d:deleted})){lib=m.s;deleted=m.d;store.set('ps.deleted',deleted);store.set('ps.songs',lib);if(!$('v-lib').hidden)renderLib()}
+   if(!raw||libSig(m)!==libSig({s:remote.s||{},d:remote.d||{}}))await sbRpc('lib_put',{p_code:code,p_data:await zipJSON(m)});
+   lastSync=Date.now();syncMsg='Tersinkron '+new Date().toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'})+'.'}
+  catch(e){syncMsg='Gagal sinkron: '+e.message+' (lagu tetap aman di browser ini, dicoba lagi nanti)'}
+  finally{syncing=null;renderSync()}})();
+ return syncing}
+function renderSync(){const c=$('synccard');if(!c)return;
+ if(!libCode){c.innerHTML=`<b>Sinkron antar perangkat</b> <span class="help">Sekarang lagu hanya tersimpan di browser ini. Buat kode library supaya lagu yang sama muncul di HP/laptop lain.</span><div class="addbar" style="margin:8px 0 0"><button class="btn pri" data-sync="new">Buat kode library</button><button class="btn" data-sync="ask">Pakai kode dari perangkat lain</button></div><div id="codein" hidden style="margin-top:8px"><input id="codeval" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" style="font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);width:min(100%,260px)"> <button class="btn pri" data-sync="use">Hubungkan</button></div>${syncMsg?`<div class="help" style="margin-top:6px">${esc(syncMsg)}</div>`:''}`;return}
+ c.innerHTML=`<b>Kode library</b> <code style="font-size:16px;letter-spacing:1px">${fmtCode(libCode)}</code><div class="help">Masukkan kode ini di perangkat lain untuk membuka lagu yang sama. Simpan baik-baik: siapa pun yang punya kode ini bisa melihat dan mengubah lagu kamu.</div><div class="addbar" style="margin:8px 0 0"><button class="btn" data-sync="copy">Salin kode</button><button class="btn" data-sync="now">Sinkron sekarang</button><button class="btn danger" data-sync="off">Lepas dari perangkat ini</button></div><div class="help" style="margin-top:6px">${esc(syncMsg)}</div>`}
+$('synccard').addEventListener('click',async e=>{const b=e.target.closest('[data-sync]');if(!b)return;const a=b.dataset.sync;
+ if(a==='new'){libCode=newCode();store.set('ps.libcode',libCode);syncMsg='';await syncLib()}
+ else if(a==='ask'){$('codein').hidden=false;$('codeval').focus()}
+ else if(a==='use'){const c=normCode($('codeval').value);if(c.length!==16){syncMsg='Kode harus 16 huruf/angka, contoh ABCD-EFGH-JKMN-PQRS.';renderSync();$('codein').hidden=false;return}
+  syncMsg='';libCode=c;store.set('ps.libcode',c);await syncLib()}
+ else if(a==='copy'){try{await navigator.clipboard.writeText(fmtCode(libCode));b.textContent='Tersalin ✓'}catch(x){b.textContent=fmtCode(libCode)}}
+ else if(a==='now')await syncLib();
+ else if(a==='off'){if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Yakin? Lagu tetap ada di sini';return}libCode='';store.set('ps.libcode','');syncMsg='Perangkat ini tidak lagi tersinkron. Lagu yang sudah ada tetap tersimpan di sini.';renderSync()}});
 
 // ================= rendering =================
 function noteFace(e){if(e.bad)return esc(e.raw);if(e.rest)return'0';const c=[e.oct>0?'u'+Math.min(2,e.oct):'',e.oct<0?'d'+Math.min(2,-e.oct):'',e.acc>0?'sh':e.acc<0?'fl':''].join(' ');return`<span class="n ${c}">${e.deg}</span>`}
@@ -575,7 +618,7 @@ function openDraft(song,msg){stopPlay();cur={id:null,title:song.title,meter:norm
 $('save').onclick=()=>{cur.blocks=normBlocks(cur.blocks);if(!cur.id){const slug=(cur.title||'lagu').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,40)||'lagu';cur.id=slug+'-'+Math.random().toString(36).slice(2,6)}
  lib[cur.id]={id:cur.id,title:cur.title||'Tanpa judul',meter:normMeter(cur.meter),blocks:cur.blocks,updated:Date.now()};const ok=saveLib();cur.dirty=!ok;cur.msg=ok?'Tersimpan di perpustakaan browser ini.':'Gagal menyimpan (penyimpanan browser penuh atau diblokir). Pakai Unduh .json.';
  if(location.hash!=='#lagu/'+cur.id)history.replaceState(null,'','#lagu/'+encodeURIComponent(cur.id));renderSong()};
-$('del').onclick=e=>{const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Yakin hapus?';setTimeout(()=>{b.dataset.sure='';b.textContent='Hapus'},4000);return}delete lib[cur.id];saveLib();cur=null;location.hash='#lib'};
+$('del').onclick=e=>{const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Yakin hapus?';setTimeout(()=>{b.dataset.sure='';b.textContent='Hapus'},4000);return}delete lib[cur.id];deleted[cur.id]=Date.now();saveLib();cur=null;location.hash='#lib'};
 $('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({title:cur.title,meter:normMeter(cur.meter),blocks:cur.blocks},null,1)],{type:'application/json'}));a.download=(cur.title||'lagu').replace(/[^\w\- ]+/g,'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
 $('share').onclick=async()=>{const btn=$('share');if(btn.disabled)return;btn.disabled=true;$('sharebox').innerHTML='<div class="notice">Menyimpan lagu online untuk link pendek…</div>';try{const packed=await pack({t:cur.title,m:normMeter(cur.meter),b:cur.blocks}),url=location.origin+location.pathname;
  let data=packed,warn='';try{data=await shareId(packed)}catch(e){warn=`<div class="notice">Gagal menyimpan online (${esc(e.message)}), jadi pakai link panjang. Link ini tetap bisa dipakai.</div>`}
@@ -748,11 +791,13 @@ async function route(){stopPlay();rowOff.clear();const h=location.hash;$('shareb
  if(h.startsWith('#s=')||viewOnly){try{const o=await loadShared(h.slice(3));cur={id:null,title:String(o.t||'Lagu'),meter:normMeter(o.m),blocks:normBlocks(o.b),dirty:!viewOnly,msg:viewOnly?'':'Lagu dari link. Tekan Simpan kalau mau menyimpannya di HP/laptop ini.'};photos=[];editing=false}catch(e){viewOnly=false;document.querySelectorAll('#top .btn').forEach(b=>b.hidden=false);show('v-lib');renderLib();alertBox(isShortId(h.slice(3))?'Lagu dari link ini tidak bisa dimuat: '+e.message+' Cek internet lalu coba lagi.':'Link lagu rusak atau terpotong.');return}show('v-song');pos=0;loop=null;renderSong();return}
  if(h.startsWith('#lagu/')){const id=decodeURIComponent(h.slice(6));if(id!=='baru'){const s=lib[id];if(!s){location.hash='#lib';return}if(!cur||cur.id!==id){cur={id,title:s.title,meter:normMeter(s.meter),blocks:JSON.parse(JSON.stringify(s.blocks)),dirty:false};photos=[];editing=false;pos=0;loop=null}}else if(!cur){location.hash='#lib';return}show('v-song');renderSong();window.scrollTo(0,0);return}
  if(h==='#scan'){show('v-scan');renderPages();return}
- show('v-lib');renderLib()}
+ show('v-lib');renderLibAll()}
 window.addEventListener('hashchange',route);
 window.addEventListener('beforeunload',e=>{if(cur&&cur.dirty&&!cur.id&&!location.hash.startsWith('#s=')){e.preventDefault();e.returnValue=''}});
 bpm=store.get('ps.bpm',72);$('bpm').value=bpm;$('bpmv').textContent=bpm;
 route();
+syncLib();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastSync>30000)syncLib()});
 }
 </script>
 </body>
