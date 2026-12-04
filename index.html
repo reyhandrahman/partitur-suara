@@ -387,6 +387,15 @@ function fromCompact([t,m,arr]){let p;const b=[];
  return{t,m,b}}
 async function pack(o){const st=new Blob([JSON.stringify(toCompact(o))]).stream().pipeThrough(new CompressionStream('deflate-raw'));return '2.'+b64u(await new Response(st).arrayBuffer())}
 async function unpack(s){const v2=s.startsWith('2.');if(v2)s=s.slice(2);const st=new Blob([ub64u(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));const o=JSON.parse(await new Response(st).text());return v2?fromCompact(o):o}
+// Short links: the packed song is stored in Supabase (see supabase-setup.sql) and the link carries only its 10-char id.
+const SB_URL='https://wzmmdhhfqexzcssyqccj.supabase.co',SB_KEY='sb_publishable_eGcm6hZ4TdM7kboYwOE37A_aWXnEeJe';
+const isShortId=s=>/^[0-9a-f]{10}$/.test(s);
+async function sbRpc(fn,args){const r=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify(args)});
+ const j=await r.json().catch(()=>null);if(!r.ok)throw new Error(j?.message||('HTTP '+r.status));return j}
+async function shareId(data){let m={};try{m=JSON.parse(localStorage.getItem('ps.shared')||'{}')||{}}catch(e){}
+ if(m[data])return m[data];const id=await sbRpc('share_song',{p_data:data});if(!isShortId(String(id)))throw new Error('jawaban server aneh');
+ m[data]=id;const ks=Object.keys(m);ks.slice(0,Math.max(0,ks.length-30)).forEach(k=>delete m[k]);try{localStorage.setItem('ps.shared',JSON.stringify(m))}catch(e){}return id}
+async function loadShared(s){if(!isShortId(s))return unpack(s);const data=await sbRpc('get_song',{p_id:s});if(!data)throw new Error('Lagu tidak ditemukan.');return unpack(data)}
 
 // ================= rendering =================
 function noteFace(e){if(e.bad)return esc(e.raw);if(e.rest)return'0';const c=[e.oct>0?'u'+Math.min(2,e.oct):'',e.oct<0?'d'+Math.min(2,-e.oct):'',e.acc>0?'sh':e.acc<0?'fl':''].join(' ');return`<span class="n ${c}">${e.deg}</span>`}
@@ -568,14 +577,15 @@ $('save').onclick=()=>{cur.blocks=normBlocks(cur.blocks);if(!cur.id){const slug=
  if(location.hash!=='#lagu/'+cur.id)history.replaceState(null,'','#lagu/'+encodeURIComponent(cur.id));renderSong()};
 $('del').onclick=e=>{const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Yakin hapus?';setTimeout(()=>{b.dataset.sure='';b.textContent='Hapus'},4000);return}delete lib[cur.id];saveLib();cur=null;location.hash='#lib'};
 $('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({title:cur.title,meter:normMeter(cur.meter),blocks:cur.blocks},null,1)],{type:'application/json'}));a.download=(cur.title||'lagu').replace(/[^\w\- ]+/g,'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
-$('share').onclick=async()=>{try{const data=await pack({t:cur.title,m:normMeter(cur.meter),b:cur.blocks}),url=location.origin+location.pathname;
+$('share').onclick=async()=>{const btn=$('share');if(btn.disabled)return;btn.disabled=true;$('sharebox').innerHTML='<div class="notice">Menyimpan lagu online untuk link pendek…</div>';try{const packed=await pack({t:cur.title,m:normMeter(cur.meter),b:cur.blocks}),url=location.origin+location.pathname;
+ let data=packed,warn='';try{data=await shareId(packed)}catch(e){warn=`<div class="notice">Gagal menyimpan online (${esc(e.message)}), jadi pakai link panjang. Link ini tetap bisa dipakai.</div>`}
  const links=[{h:'#v=',title:'Link dengar saja',desc:'Untuk anggota: bisa putar, atur tempo, pilih suara & bunyi. Not tidak bisa diedit.'}];
  if(!viewOnly)links.push({h:'#s=',title:'Link bisa edit',desc:'Untuk sesama pelatih/pengurus: bisa edit not dan simpan salinannya sendiri.'});
- $('sharebox').innerHTML=links.map((l,k)=>{const link=url+l.h+data;l.link=link;return`<div class="card" data-k="${k}"><b>${l.title}</b> <span class="help">${l.desc}</span><textarea class="share-out" readonly rows="2"></textarea><div class="addbar" style="margin:8px 0 0"><button class="btn${k?'':' pri'}" data-cp>Salin link</button>${navigator.share?'<button class="btn" data-sh>Kirim…</button>':''}<a class="btn" href="https://wa.me/?text=${encodeURIComponent((cur.title||'Lagu')+': '+link)}" target="_blank" rel="noopener">WhatsApp</a></div></div>`}).join('');
+ $('sharebox').innerHTML=warn+links.map((l,k)=>{const link=url+l.h+data;l.link=link;return`<div class="card" data-k="${k}"><b>${l.title}</b> <span class="help">${l.desc}</span><textarea class="share-out" readonly rows="2"></textarea><div class="addbar" style="margin:8px 0 0"><button class="btn${k?'':' pri'}" data-cp>Salin link</button>${navigator.share?'<button class="btn" data-sh>Kirim…</button>':''}<a class="btn" href="https://wa.me/?text=${encodeURIComponent((cur.title||'Lagu')+': '+link)}" target="_blank" rel="noopener">WhatsApp</a></div></div>`}).join('');
  $('sharebox').querySelectorAll('[data-k]').forEach(c=>{const l=links[+c.dataset.k],ta=c.querySelector('textarea');ta.value=l.link;
   c.querySelector('[data-cp]').onclick=async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText(l.link);b.textContent='Tersalin ✓'}catch(x){ta.select();b.textContent='Pilih & salin manual'}};
   const sh=c.querySelector('[data-sh]');if(sh)sh.onclick=()=>navigator.share({title:cur.title,url:l.link}).catch(()=>{})})}
- catch(e){$('sharebox').innerHTML='<div class="notice">Browser ini belum mendukung pembuatan link. Pakai Unduh .json.</div>'}};
+ catch(e){$('sharebox').innerHTML='<div class="notice">Browser ini belum mendukung pembuatan link. Pakai Unduh .json.</div>'}btn.disabled=false};
 $('ovx').onclick=()=>{$('ov').hidden=true};
 
 // ================= mixer & audio =================
@@ -735,7 +745,7 @@ $('stop').onclick=()=>ctl?.abort();
 async function route(){stopPlay();rowOff.clear();const h=location.hash;$('sharebox').innerHTML='';sel=null;paintSel();
  const show=id=>['v-lib','v-scan','v-song'].forEach(v=>$(v).hidden=v!==id);
  viewOnly=h.startsWith('#v=');document.querySelectorAll('#top .btn').forEach(b=>b.hidden=viewOnly);$('brand').classList.toggle('static',viewOnly);
- if(h.startsWith('#s=')||viewOnly){try{const o=await unpack(h.slice(3));cur={id:null,title:String(o.t||'Lagu'),meter:normMeter(o.m),blocks:normBlocks(o.b),dirty:!viewOnly,msg:viewOnly?'':'Lagu dari link. Tekan Simpan kalau mau menyimpannya di HP/laptop ini.'};photos=[];editing=false}catch(e){viewOnly=false;document.querySelectorAll('#top .btn').forEach(b=>b.hidden=false);show('v-lib');renderLib();alertBox('Link lagu rusak atau terpotong.');return}show('v-song');pos=0;loop=null;renderSong();return}
+ if(h.startsWith('#s=')||viewOnly){try{const o=await loadShared(h.slice(3));cur={id:null,title:String(o.t||'Lagu'),meter:normMeter(o.m),blocks:normBlocks(o.b),dirty:!viewOnly,msg:viewOnly?'':'Lagu dari link. Tekan Simpan kalau mau menyimpannya di HP/laptop ini.'};photos=[];editing=false}catch(e){viewOnly=false;document.querySelectorAll('#top .btn').forEach(b=>b.hidden=false);show('v-lib');renderLib();alertBox(isShortId(h.slice(3))?'Lagu dari link ini tidak bisa dimuat: '+e.message+' Cek internet lalu coba lagi.':'Link lagu rusak atau terpotong.');return}show('v-song');pos=0;loop=null;renderSong();return}
  if(h.startsWith('#lagu/')){const id=decodeURIComponent(h.slice(6));if(id!=='baru'){const s=lib[id];if(!s){location.hash='#lib';return}if(!cur||cur.id!==id){cur={id,title:s.title,meter:normMeter(s.meter),blocks:JSON.parse(JSON.stringify(s.blocks)),dirty:false};photos=[];editing=false;pos=0;loop=null}}else if(!cur){location.hash='#lib';return}show('v-song');renderSong();window.scrollTo(0,0);return}
  if(h==='#scan'){show('v-scan');renderPages();return}
  show('v-lib');renderLib()}
