@@ -228,7 +228,7 @@ footer{color:var(--mute);font-size:14px;padding-block:30px 60px}
       <button class="btn" data-add="all">+ Blok SATB</button>
       <button class="btn" data-add="rows">+ Blok not per suara</button>
       <button class="btn" data-add="text">+ Lirik saja</button>
-      <button class="btn" data-add="sec">+ Bagian / ganti DO</button>
+      <button class="btn" data-add="sec">+ Bagian / ganti DO / birama</button>
     </div>
     <footer>Angka kecil di pojok kotak = berapa ketuk. Bagian yang hanya lirik tidak dibunyikan. Tenor dan Bass dibunyikan satu oktaf di bawah tulisan. Di mode putar, tap kotak not untuk mulai dari situ.</footer>
   </div>
@@ -297,7 +297,7 @@ function normBlocks(arr){
  const out=[];if(!Array.isArray(arr))return out;
  for(const b of arr){if(!b||typeof b!=='object')continue;
   const p=Number.isFinite(+b.p)&&+b.p>0?Math.round(+b.p):undefined;
-  if(b.sec!=null||b.key!=null&&!b.rows){out.push({sec:String(b.sec??'').slice(0,80),key:String(b.key??'C').slice(0,4),note:b.note?String(b.note).slice(0,200):''});continue}
+  if(b.sec!=null||b.key!=null&&!b.rows){const sb={sec:String(b.sec??'').slice(0,80),key:String(b.key??'C').slice(0,4),note:b.note?String(b.note).slice(0,200):''};if([2,3,4].includes(+b.meter))sb.meter=+b.meter;out.push(sb);continue}
   if(b.text!=null&&!b.rows){out.push({p,text:String(b.text).slice(0,2000)});continue}
   if(Array.isArray(b.rows)){const rows=b.rows.map(r=>Array.isArray(r)?r:[r?.label,r?.lyrics,r?.notes,r?.syllables]).filter(r=>r&&r[0]!=null).map(r=>{const o=[String(r[0]).toUpperCase().replace(/[^SATBL]/g,'').slice(0,4)||'S',String(r[1]??'').slice(0,1000),cleanNotes(String(r[2]??''))];const sy=String(r[3]??'').replace(/\s+/g,' ').trim().slice(0,2000);if(sy&&sy.replace(/[_\s]/g,''))o.push(sy);return o});if(rows.length){if(b.all){rows.splice(1);rows[0][0]='SATB';out.push({p,all:true,rows})}else out.push({p,rows})}}
  }return out}
@@ -343,6 +343,7 @@ const noteIdx=(evs,k)=>evs.slice(0,k).filter(e=>!e.rest).length;
 function rowSyl(b,j,n){const r=b.rows[j];if(r[3])return{arr:alignSyl(r[3].split(/\s+/),n),auto:false};
  const ly=r[1]||(b.rows.find(x=>x[1])||[])[1]||'';if(!ly)return null;return{arr:alignSyl(splitLyric(ly),n),auto:true}}
 const voicesOf=lab=>lab==='ALL'?V:[...new Set([...lab].filter(c=>V.includes(c)))];
+const meterAt=(blocks,i)=>{let m=normMeter(cur.meter);for(let j=0;j<i;j++)if(blocks[j].sec!=null&&[2,3,4].includes(+blocks[j].meter))m=+blocks[j].meter;return m};
 const keyAt=(blocks,i)=>{let k='C';for(let j=0;j<i;j++)if(blocks[j].sec!=null)k=blocks[j].key||'C';return k};
 const midiOf=(e,key,v)=>base(key)+SC[e.deg-1]+e.acc+12*e.oct+(v==='T'||v==='B'?-12:0);
 
@@ -372,11 +373,10 @@ async function unpack(s){const st=new Blob([ub64u(s)]).stream().pipeThrough(new 
 function noteFace(e){if(e.bad)return esc(e.raw);if(e.rest)return'0';const c=[e.oct>0?'u'+Math.min(2,e.oct):'',e.oct<0?'d'+Math.min(2,-e.oct):'',e.acc>0?'sh':e.acc<0?'fl':''].join(' ');return`<span class="n ${c}">${e.deg}</span>`}
 // returns {html,len} for a rows block; pushes playback events when evOut given
 const rowOff=new Set(); // rows muted from their label, keyed "block-row"; reset when blocks are rearranged
-function blockGrid(b,bi,key,start,evOut){
+function blockGrid(b,bi,key,start,evOut,bb=BARB,firstBar=Math.round(start/bb)+1){
  const parsed=b.rows.map(r=>parseRow(r[2]));
- const len=Math.max(BARB,Math.ceil((Math.max(0,...parsed.map(evLen))-1e-6)/BARB)*BARB);
- const firstBar=Math.round(start/BARB)+1;
- let bn='';for(let k=0;k<len/BARB;k++)bn+=`<span style="left:calc(${k*BARB}*var(--u))">${firstBar+k}</span>`;
+ const len=Math.max(bb,Math.ceil((Math.max(0,...parsed.map(evLen))-1e-6)/bb)*bb);
+ let bn='';for(let k=0;k<len/bb;k++)bn+=`<span style="left:calc(${k*bb}*var(--u))">${firstBar+k}</span>`;
  let g=`<div class="lc"></div><div class="bnums" style="--len:${len}">${bn}</div>`;
  b.rows.forEach(([lab],j)=>{const vs=voicesOf(lab),vc=`var(--${vs[0]||'S'})`;let t=0,cells='';
   parsed[j].forEach((e,k)=>{const id=`${bi}-${j}-${k}`,cls=['ev',e.rest?'rest':'',e.bad?'bad':'',e.dur<.5?'tiny':''].join(' ');
@@ -385,7 +385,7 @@ function blockGrid(b,bi,key,start,evOut){
    t=r48(t+e.dur)});
   const lc=lab==='ALL'?'ALL':vs.length?vs.map(v=>`<span style="color:var(--${v})">${v}</span>`).join(''):`<span class="warn">${esc(lab)}?</span>`;
   const off=rowOff.has(bi+'-'+j)?' off':'';
-  g+=`<button class="lc rl${off}" data-row="${bi}-${j}" aria-pressed="${!off}" title="${off?'Nyalakan':'Matikan'} suara baris ini">${lc}</button><div class="trk${off}" style="--len:${len};--barb:${BARB};--vc:${vc}">${cells}</div>`;
+  g+=`<button class="lc rl${off}" data-row="${bi}-${j}" aria-pressed="${!off}" title="${off?'Nyalakan':'Matikan'} suara baris ini">${lc}</button><div class="trk${off}" style="--len:${len};--barb:${bb};--vc:${vc}">${cells}</div>`;
   // syllables under the notes
   const evs=parsed[j],sy=rowSyl(b,j,noteCount(evs));
   if(sy){let tt=0,q=0,owner=null,spans='';const starts=[];
@@ -409,14 +409,14 @@ function renderSong(){
  $('legend').innerHTML=`<span><span class="lg" style="width:${U}px">5<small style="position:absolute;right:4px;bottom:0;font-size:10px;color:var(--mute)">1</small></span>1 ketuk</span><span><span class="lg" style="width:${U*2}px">5<small style="position:absolute;right:4px;bottom:0;font-size:10px;color:var(--mute)">2</small></span>2 ketuk</span><span><span class="lg" style="width:${U/2}px;font-size:14px">5</span>½ ketuk</span><span><span class="lg" style="width:${U}px;background:repeating-linear-gradient(135deg,transparent 0 5px,color-mix(in srgb,var(--mute) 22%,transparent) 5px 7px);border-style:dashed;color:var(--mute)">0</span>diam</span><span>titik atas/bawah = oktaf, coret = kres</span>`;
  renderScore()}
 function renderScore(){
- events=[];segs=[];sylOwner={};let beat=0,key='C',bad=0;
+ events=[];segs=[];sylOwner={};let beat=0,key='C',bad=0,bb=BARB,bar=1;
  const html=cur.blocks.map((b,i)=>{
-  if(b.sec!=null){key=b.key||'C';
-   if(editing)return`<div class="blk ed" data-i="${i}"><div class="bh">${tools(i,b)}</div><div class="edgrid"><label>Nama bagian<input data-f="sec" value="${esc(b.sec)}"></label><label>DO =<input data-f="key" value="${esc(b.key)}"></label><label>Catatan<input data-f="note" value="${esc(b.note||'')}"></label></div></div>`;
-   return`<div class="sec"><h3>${esc(b.sec||'Bagian')}</h3><span class="key">DO = ${esc(key)}</span>${b.note?`<small>${esc(b.note)}</small>`:''}</div>`}
+  if(b.sec!=null){key=b.key||'C';if([2,3,4].includes(+b.meter))bb=+b.meter;
+   if(editing)return`<div class="blk ed" data-i="${i}"><div class="bh">${tools(i,b)}</div><div class="edgrid"><label>Nama bagian<input data-f="sec" value="${esc(b.sec)}"></label><label>DO =<input data-f="key" value="${esc(b.key)}"></label><label>Birama<select data-f="meter"><option value="">tetap</option>${[4,3,2].map(m=>`<option value="${m}"${+b.meter===m?' selected':''}>${m}/4</option>`).join('')}</select></label><label>Catatan<input data-f="note" value="${esc(b.note||'')}"></label></div></div>`;
+   return`<div class="sec"><h3>${esc(b.sec||'Bagian')}</h3><span class="key">DO = ${esc(key)}${[2,3,4].includes(+b.meter)?' · '+b.meter+'/4':''}</span>${b.note?`<small>${esc(b.note)}</small>`:''}</div>`}
   if(!b.rows){if(editing)return`<div class="blk ed" data-i="${i}"><div class="bh">${tools(i,b)}</div><textarea data-f="text">${esc(b.text)}</textarea><div class="addbar" style="margin:4px 0 8px"><button class="btn sm" data-act="txtrow" title="Jadikan lirik ini baris suara dengan not (blok lirik diganti blok not)">+ baris suara</button><button class="btn sm" data-act="insrows" title="Tambah blok not baru di bawah lirik ini">+ blok not</button></div></div>`;
    return`<div class="blk text">${b.p?`<div class="pgl">hal. ${b.p}</div>`:''}${esc(b.text)}</div>`}
-  const si=segs.length,r=blockGrid(b,i,key,beat,events);bad+=r.bad;segs.push({start:beat,len:r.len,i});beat+=r.len;
+  const si=segs.length,r=blockGrid(b,i,key,beat,events,bb,bar);bad+=r.bad;segs.push({start:beat,len:r.len,i,barb:bb,bar0:bar});beat+=r.len;bar+=r.len/bb;
   if(editing)return`<div class="blk ed" data-i="${i}" id="seg${si}"><div class="bh">${tools(i,b)}${['blk','all'].map(md=>{const on=playing&&prevSeg===si&&prevMode===md;return`<button class="btn sm" data-prev="${si}" data-mode="${md}" aria-pressed="${on}"${md==='all'?' title="Putar dari blok ini terus sampai akhir lagu"':''}>${on?'■ Stop':md==='all'?'▶▶ Putar terus':'▶ Putar blok'}</button>`}).join('')}</div>${b.rows.map((rw,j)=>`<div class="edrow" data-j="${j}">${b.all?'<span class="alllab">SATB</span>':`<input data-f="0" value="${esc(rw[0])}" aria-label="Label suara">`}<input data-f="1" value="${esc(rw[1])}" placeholder="lirik ${esc(rw[0])}"><button class="btn sm" data-act="resyl" title="Bagi ulang lirik baris ini ke tiap not">↻ lirik</button><button class="btn sm" data-act="txt" aria-label="Edit sebagai teks">teks</button>${b.all?'<span></span>':'<button class="btn sm danger" data-act="delrow" aria-label="Hapus baris">✕</button>'}<input class="txt" data-f="2" value="${esc(rw[2])}" placeholder="not" hidden><input class="txt" data-f="3" value="${esc(rw[3]||'')}" placeholder="suku kata per not, _ = sambung (kosong = otomatis)" hidden></div>`).join('')}<div class="addbar" style="margin:4px 0 8px">${b.all?'':'<button class="btn sm" data-act="addrow">+ baris suara</button>'}<button class="btn sm" data-act="addnote">+ not di akhir</button></div>${r.bad?`<div class="warn">${r.bad} not tidak dikenali (kotak merah): tap lalu ganti nadanya.</div>`:''}${r.grid}</div>`;
   return`<div class="blk" id="seg${si}"><div class="bh"><span class="pgl">${b.p?'hal. '+b.p+' · ':''}DO = ${esc(key)}</span><button class="btn sm" data-play="${si}">▶ Putar dari sini</button><button class="btn sm" data-loop="${si}" aria-pressed="false">⟲ Ulangi</button></div>${r.grid}</div>`}).join('');
  TOTAL=beat;events.sort((a,b)=>a.b-b.b);if(playing)ptr=lower(sched);
@@ -468,13 +468,13 @@ $('insp').addEventListener('click',e=>{const d=e.target.closest('[data-dur]'),o=
 // move notes across blocks: -1 = this note and all before it -> end of previous block (pickup / ketuk gantung),
 // 1 = this note and all after it -> start of next block. Syllables travel with their notes.
 const nbBlock=(i,dir)=>{for(let x=i+dir;x>=0&&x<cur.blocks.length;x+=dir)if(cur.blocks[x].rows)return x;return -1};
-const blockLen=b=>Math.max(BARB,Math.ceil((Math.max(0,...b.rows.map(r=>evLen(parseRow(r[2]))))-1e-6)/BARB)*BARB);
+const blockLen=(b,bb=BARB)=>Math.max(bb,Math.ceil((Math.max(0,...b.rows.map(r=>evLen(parseRow(r[2]))))-1e-6)/bb)*bb);
 const sylArr=(b,j,evs)=>(rowSyl(b,j,noteCount(evs))||{arr:alignSyl([],noteCount(evs))}).arr.slice();
 function moveNotes(dir){const ti=nbBlock(sel.i,dir);if(ti<0)return;
  const src=cur.blocks[sel.i],sr=src.rows[sel.j],tb=cur.blocks[ti],evs=parseRow(sr[2]);
  const sv=voicesOf(sr[0]);let tj=tb.rows.findIndex(r=>r[0]===sr[0]);if(tj<0)tj=tb.rows.findIndex(r=>voicesOf(r[0]).some(v=>sv.includes(v)));if(tj<0)tj=sel.j<tb.rows.length?sel.j:-1;
  if(tj<0){tb.rows.push([sr[0],'','']);tj=tb.rows.length-1}
- const tr=tb.rows[tj],tevs=parseRow(tr[2]),tlen=blockLen(tb),ss=sylArr(src,sel.j,evs),ts=sylArr(tb,tj,tevs);
+ const tr=tb.rows[tj],tevs=parseRow(tr[2]),tlen=blockLen(tb,meterAt(cur.blocks,ti)),ss=sylArr(src,sel.j,evs),ts=sylArr(tb,tj,tevs);
  const cut=dir<0?sel.k+1:sel.k,nq=noteIdx(evs,cut);
  const mv=dir<0?evs.slice(0,cut):evs.slice(cut),keep=dir<0?evs.slice(cut):evs.slice(0,cut);
  const mvS=dir<0?ss.slice(0,nq):ss.slice(nq),keepS=dir<0?ss.slice(nq):ss.slice(0,nq);
@@ -500,6 +500,7 @@ $('score').addEventListener('input',e=>{const f=e.target.dataset.f;if(f==null)re
  const row=e.target.closest('[data-j]');if(row)b.rows[+row.dataset.j][+f]=e.target.value;else b[f]=e.target.value;dirty();
  if(row){clearTimeout(window.__rt);window.__rt=setTimeout(()=>{const a=document.activeElement,af=a?.dataset?.f,ai=a?.closest?.('[data-i]')?.dataset.i,aj=a?.closest?.('[data-j]')?.dataset.j,cp=a?.selectionStart;keepScroll(renderScore);
   if(af!=null){const el=document.querySelector(`[data-i="${ai}"] [data-j="${aj}"] [data-f="${af}"]`);if(el){el.hidden=false;el.focus();try{el.setSelectionRange(cp,cp)}catch(x){}}}},500)}
+ else if(f==='meter'){if(!b.meter)delete b.meter;keepScroll(renderScore)}
  else if(f==='key'){clearTimeout(window.__rt);window.__rt=setTimeout(()=>keepScroll(()=>{const a=document.activeElement;renderScore();document.querySelector(`[data-i="${i}"] [data-f="key"]`)?.focus()}),600)}});
 $('score').addEventListener('click',e=>{
  const spn=e.target.closest('.syl span'),ev=spn?els[spn.dataset.sid]:e.target.closest('.ev'),pv=e.target.closest('[data-prev]'),pl=e.target.closest('[data-play]'),lp=e.target.closest('[data-loop]'),act=e.target.closest('[data-act]');
@@ -588,7 +589,7 @@ function seek(b){hush();pos=b;if(playing){aBeat=b;aTime=ctx.currentTime+.06;sche
 function tick(){const nb=now();if(stopAt!=null&&nb>=stopAt){stopPlay();return}if(loop&&nb>=loop[1]){seek(loop[0]);return}if(nb>=TOTAL){stopPlay();pos=0;return}
  const until=nb+.3*bpm/60,sp=60/bpm;
  while(ptr<events.length&&events[ptr].b<until){const e=events[ptr++];if(e.b>=sched-1e-6&&!rowOff.has(e.r))sing(e.v,e.m,aTime+(e.b-aBeat)*sp,e.d*sp)}
- if($('met').getAttribute('aria-pressed')==='true')for(let k=Math.ceil(sched-1e-6);k<until;k++)click(aTime+(k-aBeat)*sp,k%BARB===0);
+ if($('met').getAttribute('aria-pressed')==='true')for(let k=Math.ceil(sched-1e-6);k<until;k++)click(aTime+(k-aBeat)*sp,(s=>s?(k-s.start)%s.barb===0:k%BARB===0)(segs.find(s=>k>=s.start-1e-6&&k<s.start+s.len-1e-6)));
  sched=until;active=active.filter(a=>a.end>ctx.currentTime)}
 function play(from){if(!events.length||(editing&&stopAt==null))return;initAudio();ctx.resume();if(from!=null)pos=from;playing=true;aBeat=pos;aTime=ctx.currentTime+.08;sched=pos;ptr=lower(pos);clearInterval(timer);timer=setInterval(tick,25);$('play').textContent='❚❚';$('play').setAttribute('aria-label','Jeda')}
 function paintPrev(){document.querySelectorAll('[data-prev]').forEach(b=>{const md=b.dataset.mode||'blk',on=playing&&prevSeg===+b.dataset.prev&&prevMode===md;b.setAttribute('aria-pressed',String(on));b.textContent=on?'■ Stop':md==='all'?'▶▶ Putar terus':'▶ Putar blok'})}
@@ -605,7 +606,7 @@ function frame(){if(cur&&!$('v-song').hidden&&(!editing||playing)){const nb=now(
  const si=segs.findIndex(s=>nb>=s.start&&nb<s.start+s.len);
  if(si!==curSeg){$('seg'+curSeg)?.classList.remove('cur');const el=$('seg'+si);if(el){el.classList.add('cur');if(playing&&$('fol').getAttribute('aria-pressed')==='true')el.scrollIntoView({block:'center',behavior:'smooth'})}curSeg=si}
  if(playing&&$('fol').getAttribute('aria-pressed')==='true'&&si>=0){const first=[...on][0];const el=first&&els[first];const sc=el?.closest('.gscroll');if(sc){const l=el.offsetLeft;if(l<sc.scrollLeft+40||l>sc.scrollLeft+sc.clientWidth-80)sc.scrollTo({left:Math.max(0,l-80),behavior:'smooth'})}}
- $('status').textContent=segs.length?(si>=0?`Birama ${Math.floor(nb/BARB)+1}, ketuk ${Math.floor(nb%BARB)+1} · blok ${si+1}/${segs.length}${loop?' (diulang)':''}`:'Siap. Tekan ▶, "Putar dari sini", atau tap not mana saja.'):'Belum ada not.'}
+ $('status').textContent=segs.length?(si>=0?`Birama ${(s=>s.bar0+Math.floor((nb-s.start)/s.barb))(segs[si])}, ketuk ${(s=>Math.floor((nb-s.start)%s.barb)+1)(segs[si])} · blok ${si+1}/${segs.length}${loop?' (diulang)':''}`:'Siap. Tekan ▶, "Putar dari sini", atau tap not mana saja.'):'Belum ada not.'}
  requestAnimationFrame(frame)}
 requestAnimationFrame(frame);
 
