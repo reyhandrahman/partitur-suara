@@ -392,6 +392,7 @@ async function pack(o){const st=new Blob([JSON.stringify(toCompact(o))]).stream(
 async function unpack(s){const v2=s.startsWith('2.');if(v2)s=s.slice(2);const st=new Blob([ub64u(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));const o=JSON.parse(await new Response(st).text());return v2?fromCompact(o):o}
 // Short links: the packed song is stored in Supabase (see supabase-setup.sql) and the link carries only its 10-char id.
 const SB_URL='https://wzmmdhhfqexzcssyqccj.supabase.co',SB_KEY='sb_publishable_eGcm6hZ4TdM7kboYwOE37A_aWXnEeJe';
+const SITE_URL='https://partitur-suara.vercel.app/'; // share links made on the old GitHub Pages address point here
 const isShortId=s=>/^[0-9a-f]{10}$/.test(s);
 async function sbRpc(fn,args){const r=await fetch(`${SB_URL}/rest/v1/rpc/${fn}`,{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify(args)});
  const j=await r.json().catch(()=>null);if(!r.ok)throw new Error(j?.message||('HTTP '+r.status));return j}
@@ -620,7 +621,7 @@ $('save').onclick=()=>{cur.blocks=normBlocks(cur.blocks);if(!cur.id){const slug=
  if(location.hash!=='#lagu/'+cur.id)history.replaceState(null,'','#lagu/'+encodeURIComponent(cur.id));renderSong()};
 $('del').onclick=e=>{const b=e.currentTarget;if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Yakin hapus?';setTimeout(()=>{b.dataset.sure='';b.textContent='Hapus'},4000);return}delete lib[cur.id];deleted[cur.id]=Date.now();saveLib();cur=null;location.hash='#lib'};
 $('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({title:cur.title,meter:normMeter(cur.meter),blocks:cur.blocks},null,1)],{type:'application/json'}));a.download=(cur.title||'lagu').replace(/[^\w\- ]+/g,'')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)};
-$('share').onclick=async()=>{const btn=$('share');if(btn.disabled)return;btn.disabled=true;$('sharebox').innerHTML='<div class="notice">Menyimpan lagu online untuk link pendek…</div>';try{const packed=await pack({t:cur.title,m:normMeter(cur.meter),b:cur.blocks}),url=location.origin+location.pathname;
+$('share').onclick=async()=>{const btn=$('share');if(btn.disabled)return;btn.disabled=true;$('sharebox').innerHTML='<div class="notice">Menyimpan lagu online untuk link pendek…</div>';try{const packed=await pack({t:cur.title,m:normMeter(cur.meter),b:cur.blocks}),url=/github\.io$/i.test(location.hostname)?SITE_URL:location.origin+location.pathname;
  let data=packed,warn='';try{data=await shareId(packed)}catch(e){warn=`<div class="notice">Gagal menyimpan online (${esc(e.message)}), jadi pakai link panjang. Link ini tetap bisa dipakai.</div>`}
  const links=[{h:'#v=',title:'Link dengar saja',desc:'Untuk anggota: bisa putar, atur tempo, pilih suara & bunyi. Not tidak bisa diedit.'}];
  if(!viewOnly)links.push({h:'#s=',title:'Link bisa edit',desc:'Untuk sesama pelatih/pengurus: bisa edit not dan simpan salinannya sendiri.'});
