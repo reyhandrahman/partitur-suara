@@ -436,7 +436,7 @@ function paintSel(){document.querySelectorAll('.ev.sel').forEach(e=>e.classList.
  els[`${sel.i}-${sel.j}-${sel.k}`]?.classList.add('sel');
  const lab=cur.blocks[sel.i].rows[sel.j][0];
  $('iwhat').textContent=`${lab} · ${e.rest?'diam':'not '+tok(e)} · ${durLabel(e.dur)} ketuk`;
- $('idur').innerHTML='<span class="help" style="margin-right:4px">Panjang:</span>'+DURS.map(d=>`<button class="chip" data-dur="${d}" aria-pressed="${Math.abs(e.dur-d)<1e-6}">${durLabel(d)}</button>`).join('');
+ $('idur').innerHTML='<span class="help" style="margin-right:4px">Panjang:</span>'+DURS.map(d=>`<button class="chip" data-dur="${d}" aria-pressed="${Math.abs(e.dur-d)<1e-6}">${durLabel(d)}</button>`).join('')+`<button class="chip" data-op="d-" aria-label="Kurangi setengah ketuk"${e.dur<=.25+1e-6?' disabled':''}>−½</button><button class="chip" data-op="d+" aria-label="Tambah setengah ketuk">+½</button><button class="chip" data-op="join" title="Gabung dengan not sesudahnya: panjangnya dijumlah jadi satu not"${sel.k>=evs.length-1?' disabled':''}>Gabung ▶</button>`;
  $('ish').setAttribute('aria-pressed',String(!e.rest&&e.acc>0));$('ifl').setAttribute('aria-pressed',String(!e.rest&&e.acc<0));$('irest').setAttribute('aria-pressed',String(!!e.rest));
  $('iprev').disabled=sel.k===0;$('imvp').disabled=nbBlock(sel.i,-1)<0;$('imvn').disabled=nbBlock(sel.i,1)<0;$('inext').disabled=sel.k>=evs.length-1;
  $('isylrow').hidden=!!e.rest;if(!e.rest){const sy=rowSyl(cur.blocks[sel.i],sel.j,noteCount(evs)),s=sy?sy.arr[noteIdx(evs,sel.k)]:'';if(document.activeElement!==$('isyl'))$('isyl').value=s&&s!=='_'?s:''}}
@@ -451,6 +451,9 @@ $('isylnext').onclick=nextNote;
 function audition(e){if(e.rest||e.bad)return;initAudio();ctx.resume();const lab=cur.blocks[sel.i].rows[sel.j][0],v=voicesOf(lab)[0]||'S';sing(v,midiOf(e,keyAt(cur.blocks,sel.i),v),ctx.currentTime+.02,.45)}
 function op(o,arg){const evs=selEvs();let e=evs[sel.k];if(!e)return;const wasNote=!e.rest,q=noteIdx(evs,sel.k);
  if(o==='dur')e.dur=arg;
+ else if(o==='d+')e.dur=r48(e.dur+.5);
+ else if(o==='d-'){if(e.dur<=.25+1e-6)return;e.dur=e.dur<=.5+1e-6?.25:r48(e.dur-.5)}
+ else if(o==='join'){var nx=evs[sel.k+1];if(!nx)return;e.dur=r48(e.dur+nx.dur);evs.splice(sel.k+1,1)}
  else if(o==='cycle'){const i=CYCLE.findIndex(d=>Math.abs(d-e.dur)<1e-6);e.dur=CYCLE[(i+1)%CYCLE.length]}
  else if(o==='up'||o==='dn'){if(e.rest){const prev=[...evs.slice(0,sel.k)].reverse().find(x=>!x.rest);Object.assign(e,{rest:false,bad:false,deg:prev?.deg||1,acc:0,oct:prev?.oct||0})}else{e.acc=0;if(o==='up'){e.deg++;if(e.deg>7){e.deg=1;e.oct++}}else{e.deg--;if(e.deg<1){e.deg=7;e.oct--}}}}
  else if(o==='o+'||o==='o-'){if(!e.rest)e.oct=Math.max(-2,Math.min(2,e.oct+(o==='o+'?1:-1)))}
@@ -459,7 +462,7 @@ function op(o,arg){const evs=selEvs();let e=evs[sel.k];if(!e)return;const wasNot
  else if(o==='ins'){evs.splice(sel.k+1,0,e.rest||e.bad?{rest:true,dur:e.dur}:{...e});sel.k++;e=evs[sel.k]}
  else if(o==='split'){const h=r48(e.dur/2);if(h<1/12)return;e.dur=h;evs.splice(sel.k+1,0,{...e});}
  else if(o==='del'){evs.splice(sel.k,1);if(!evs.length)evs.push({rest:true,dur:1});sel.k=Math.min(sel.k,evs.length-1);e=evs[sel.k]}
- sylAt(arr=>{if(o==='del'){if(wasNote)arr.splice(q,1)}else if(o==='ins'||o==='split'){if(wasNote)arr.splice(q+1,0,'_')}else if(!wasNote&&!e.rest)arr.splice(q,0,'_');else if(wasNote&&e.rest)arr.splice(q,1)});
+ sylAt(arr=>{if(o==='join'){if(!nx.rest)arr.splice(q+(wasNote?1:0),1)}else if(o==='del'){if(wasNote)arr.splice(q,1)}else if(o==='ins'||o==='split'){if(wasNote)arr.splice(q+1,0,'_')}else if(!wasNote&&!e.rest)arr.splice(q,0,'_');else if(wasNote&&e.rest)arr.splice(q,1)});
  writeEvs(evs);if(['up','dn','o+','o-','sh','fl','rest','ins'].includes(o))audition(e)}
 $('insp').addEventListener('click',e=>{const d=e.target.closest('[data-dur]'),o=e.target.closest('[data-op]'),m=e.target.closest('[data-mv]');if(d)op('dur',+d.dataset.dur);if(o)op(o.dataset.op);if(m)moveNotes(+m.dataset.mv)});
 // move notes across blocks: -1 = this note and all before it -> end of previous block (pickup / ketuk gantung),
