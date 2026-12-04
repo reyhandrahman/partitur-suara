@@ -47,7 +47,7 @@ h2{font-size:22px;margin:26px 0 8px;letter-spacing:-.01em}
 .bar .wrap{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-block:10px}
 .play{width:50px;height:50px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);font-size:19px;cursor:pointer;flex:none}
 .tempo{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:600}
-.tempo input{width:110px;accent-color:var(--ink)}.tempo b{font-variant-numeric:tabular-nums}
+.tempo b{font-variant-numeric:tabular-nums;min-width:3ch;text-align:center}.tempo .tb{width:36px;padding:0;justify-content:center;font-size:20px;line-height:1;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 .voices{display:flex;gap:6px;flex-wrap:wrap;flex-basis:100%;align-items:center}
 .vc{height:38px;padding:0 12px;border-radius:19px;border:2px solid var(--c);background:var(--c);color:var(--bar);font-weight:600;font-size:14px;cursor:pointer}
 .vc.off{background:transparent;color:var(--c);opacity:.55;text-decoration:line-through}.vc.dim{background:transparent;color:var(--c)}
@@ -196,7 +196,7 @@ footer{color:var(--mute);font-size:14px;padding-block:30px 60px}
   <div class="bar" id="bar"><div class="wrap">
     <button class="play" id="play" aria-label="Putar">▶</button>
     <button class="btn" id="rew">⏮ Awal</button>
-    <label class="tempo">Tempo <input id="bpm" type="range" min="40" max="160" value="72"><b id="bpmv">72</b></label>
+    <span class="tempo" role="group" aria-label="Tempo">Tempo <button class="btn tb" id="bpmdn" aria-label="Pelankan tempo">−</button><b id="bpmv" aria-live="polite">72</b><button class="btn tb" id="bpmup" aria-label="Cepatkan tempo">+</button></span>
     <button class="btn" id="moreb" aria-expanded="false">Opsi ▾</button>
     <span class="more" id="more">
     <button class="btn" id="met" aria-pressed="false">Metronom</button>
@@ -668,7 +668,13 @@ function paintPrev(){document.querySelectorAll('[data-prev]').forEach(b=>{const 
 function stopPlay(){if(!playing)return;pos=now();playing=false;clearInterval(timer);hush();if(stopAt!=null){stopAt=null;prevSeg=-1;pos=0;paintPrev();if(editing){document.querySelectorAll('#score .on').forEach(e=>e.classList.remove('on'));document.querySelectorAll('#score .cur').forEach(e=>e.classList.remove('cur'));lit=new Set();litS=new Set();curSeg=-1}}$('play').textContent='▶';$('play').setAttribute('aria-label','Putar')}
 $('play').onclick=()=>{if(editing){editing=false;sel=null;cur.blocks=normBlocks(cur.blocks);renderSong()}playing?stopPlay():play()};
 $('rew').onclick=()=>{loop=null;paintLoops();seek(0);pos=0};
-$('bpm').oninput=e=>{const nb=now();bpm=+e.target.value;$('bpmv').textContent=bpm;store.set('ps.bpm',bpm);if(playing){hush();aBeat=nb;aTime=ctx.currentTime+.04;sched=nb;ptr=lower(nb)}};
+function setBpm(v){v=Math.max(40,Math.min(160,Math.round(v)));if(v===bpm)return;const nb=now();bpm=v;$('bpmv').textContent=bpm;store.set('ps.bpm',bpm);$('bpmdn').disabled=bpm<=40;$('bpmup').disabled=bpm>=160;if(playing){hush();aBeat=nb;aTime=ctx.currentTime+.04;sched=nb;ptr=lower(nb)}}
+// tap = 2 BPM; hold to keep changing (faster after a moment)
+[['bpmdn',-2],['bpmup',2]].forEach(([id,d])=>{const b=$(id);let t=null,n=0;const stop=()=>{clearTimeout(t);t=null};
+ b.addEventListener('pointerdown',e=>{e.preventDefault();n=0;setBpm(bpm+d);const rep=()=>{n++;setBpm(bpm+d*(n>8?2:1));t=setTimeout(rep,n>8?70:140)};t=setTimeout(rep,450)});
+ ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
+ b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setBpm(bpm+d)}});
+ b.addEventListener('contextmenu',e=>e.preventDefault())});
 ['met','fol'].forEach(id=>$(id).onclick=e=>{const b=e.currentTarget;b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'))});
 function paintLoops(){document.querySelectorAll('[data-loop]').forEach(b=>b.setAttribute('aria-pressed',String(!!loop&&loop.i===+b.dataset.loop)))}
 function frame(){if(cur&&!$('v-song').hidden&&(!editing||playing)){const nb=now(),on=new Set();
@@ -794,7 +800,7 @@ async function route(){stopPlay();rowOff.clear();const h=location.hash;$('shareb
  show('v-lib');renderLibAll()}
 window.addEventListener('hashchange',route);
 window.addEventListener('beforeunload',e=>{if(cur&&cur.dirty&&!cur.id&&!location.hash.startsWith('#s=')){e.preventDefault();e.returnValue=''}});
-bpm=store.get('ps.bpm',72);$('bpm').value=bpm;$('bpmv').textContent=bpm;
+{const v=store.get('ps.bpm',72);bpm=0;setBpm(+v||72)}
 route();
 syncLib();
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-lastSync>30000)syncLib()});
