@@ -366,8 +366,27 @@ $('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const o=J
 // ================= share link =================
 const b64u=buf=>{let s='';const a=new Uint8Array(buf);for(let i=0;i<a.length;i+=0x8000)s+=String.fromCharCode.apply(null,a.subarray(i,i+0x8000));return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
 const ub64u=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const b=atob(s),a=new Uint8Array(b.length);for(let i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a};
-async function pack(o){const st=new Blob([JSON.stringify(o)]).stream().pipeThrough(new CompressionStream('deflate-raw'));return b64u(await new Response(st).arrayBuffer())}
-async function unpack(s){const st=new Blob([ub64u(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return JSON.parse(await new Response(st).text())}
+// Share links, format "2.": compact arrays + notes without spaces + syllables that match the automatic split stored as 1.
+// Older links (plain deflated JSON, no "2." prefix) still open.
+const sqzN=s=>{const c=String(s).replace(/ +/g,'');return expN(c)===s?c:' '+s};
+const expN=c=>c[0]===' '?c.slice(1):(c.match(/\[[^\]]*\]|[#b]?[0-7][',]*|./g)||[]).map(t=>t[0]==='['?'['+(t.slice(1,-1).match(/[#b]?[0-7][',]*|./g)||[]).join(' ')+']':t).join(' ');
+const autoSylStr=(b,j)=>{const r=b.rows[j],ly=r[1]||(b.rows.find(x=>x[1])||[])[1]||'';return ly?alignSyl(splitLyric(ly),noteCount(parseRow(r[2]))).join(' '):''};
+const trimE=a=>{while(a.length&&(a[a.length-1]===''||a[a.length-1]==null))a.pop();return a};
+function toCompact(o){let p;const out=[];
+ for(const b of o.b){if(b.sec==null&&(b.p||0)!==(p||0)){p=b.p;out.push(p||0)}
+  if(b.sec!=null)out.push(trimE([String(b.sec),b.key||'',b.note||'',b.meter||'']));
+  else if(b.rows){const rows=b.rows.map((r,j)=>trimE([r[0],r[1]||'',sqzN(r[2]||''),r[3]?(r[3]===autoSylStr(b,j)?1:r[3]):'']));out.push(b.all?[1,...rows]:rows)}
+  else out.push(String(b.text??''))}
+ return[o.t,o.m,out]}
+function fromCompact([t,m,arr]){let p;const b=[];
+ for(const x of arr){if(typeof x==='number'){p=x||undefined;continue}
+  if(typeof x==='string'){b.push({p,text:x});continue}
+  if(typeof x[0]==='string'){const s={sec:x[0],key:x[1]||'C',note:x[2]||''};if(x[3])s.meter=x[3];b.push(s);continue}
+  const all=x[0]===1,blk={p,rows:(all?x.slice(1):x).map(r=>[r[0],r[1]||'',expN(r[2]||'')])};if(all)blk.all=true;
+  (all?x.slice(1):x).forEach((r,j)=>{if(r[3]===1)blk.rows[j][3]=autoSylStr(blk,j);else if(r[3])blk.rows[j][3]=r[3]});b.push(blk)}
+ return{t,m,b}}
+async function pack(o){const st=new Blob([JSON.stringify(toCompact(o))]).stream().pipeThrough(new CompressionStream('deflate-raw'));return '2.'+b64u(await new Response(st).arrayBuffer())}
+async function unpack(s){const v2=s.startsWith('2.');if(v2)s=s.slice(2);const st=new Blob([ub64u(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));const o=JSON.parse(await new Response(st).text());return v2?fromCompact(o):o}
 
 // ================= rendering =================
 function noteFace(e){if(e.bad)return esc(e.raw);if(e.rest)return'0';const c=[e.oct>0?'u'+Math.min(2,e.oct):'',e.oct<0?'d'+Math.min(2,-e.oct):'',e.acc>0?'sh':e.acc<0?'fl':''].join(' ');return`<span class="n ${c}">${e.deg}</span>`}
